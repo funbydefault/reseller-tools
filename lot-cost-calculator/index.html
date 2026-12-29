@@ -29,6 +29,7 @@ output{display:block;height:34px;padding:5px 8px;border:1px solid var(--line);bo
 .wrap{overflow-x:auto;border:1px solid var(--line);border-radius:4px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th{background:var(--green);color:#fff;font-weight:600;font-size:13px;line-height:1.25;padding:8px;text-align:right;vertical-align:bottom}
+@media(max-width:700px),(pointer:coarse){input,select{font-size:16px}}
 th:first-child{text-align:left}
 td{border-top:1px solid var(--line);padding:4px 8px;text-align:right;white-space:nowrap;background:var(--calc)}
 td.i{background:#fff;padding:4px}
@@ -86,7 +87,7 @@ button.b:disabled{opacity:.5;cursor:default}
 </div>
 
 <div class="wrap"><table>
-<thead><tr><th>Item</th><th>Expected price</th><th>Cost share</th><th>Fees</th><th>Profit</th><th>Break-even price</th><th>Price for wanted profit</th><th><span hidden>Remove</span></th></tr></thead>
+<thead><tr><th>Item</th><th>Expected price</th><th>Cost share</th><th>Fees</th><th>Profit</th><th>Break-even price</th><th>Price for wanted profit</th><th aria-label="Remove"></th></tr></thead>
 <tbody id="rows"></tbody>
 </table></div>
 
@@ -134,7 +135,8 @@ const EMPTY={paid:'',tax:'',other:'',fee:'13.6',fixed:'0.40',ship:'',want:'',mod
 
 // "1,234.50", "$12" and "12,50" are all read as people mean them. Returns null for anything else.
 function num(t){
-  t=String(t).replace(/[\s$€£%]/g,'');
+  t=String(t).trim().replace(/^[$€£]\s*/,'').replace(/\s*[$€£%]$/,'');
+  if(/^\d{1,3}(\s\d{3})+([.,]\d*)?$/.test(t))t=t.replace(/\s/g,'');
   if(t==='')return 0;
   if(/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(t))t=t.replace(/,/g,'');
   else if(/^\d*,\d{1,2}$/.test(t))t=t.replace(',','.');
@@ -146,18 +148,20 @@ const r2=x=>Math.round((x+1e-9)*100)/100, up2=x=>Math.ceil(Math.round(x*1e8)/1e6
 function solve(d){
   const cost=r2(d.paid+d.tax+d.other), rate=d.fee/100;
   const on=d.items.map(i=>i.used), w=d.items.map((i,k)=>on[k]?(d.mode==='equal'?1:i.price):0);
-  const all=w.reduce((a,b)=>a+b,0);
+  const all=w.reduce((a,b)=>a+b,0), missing=d.items.filter(i=>i.used&&!(i.price>0)).length;
+  // Splitting by price needs every price. With one missing, the other items would carry its cost.
+  const wait=d.mode==='price'&&missing>0;
   let run=0,before=0,net=0,back=null,n=0,sales=0,profit=0;
   const rows=d.items.map((i,k)=>{
     if(!on[k])return null;
     run+=w[k]; const now=all?r2(cost*run/all):0, share=r2(now-before); before=now; n++;
-    const o={share,ship:d.ship,fee:null,profit:null,even:null,want:null};
-    if(rate<1){o.even=up2((share+d.ship+d.fixed)/(1-rate));o.want=up2((share+d.ship+d.fixed+d.want)/(1-rate));}
-    if(i.price>0){o.fee=r2(i.price*rate+d.fixed);o.profit=r2(i.price-share-o.fee-d.ship);sales+=i.price;profit+=o.profit;
+    const o={share:wait?null:share,ship:d.ship,fee:null,profit:null,even:null,want:null};
+    if(rate<1&&!wait){o.even=up2((share+d.ship+d.fixed)/(1-rate));o.want=up2((share+d.ship+d.fixed+d.want)/(1-rate));}
+    if(i.price>0){o.fee=r2(i.price*rate+d.fixed);o.profit=wait?null:r2(i.price-share-o.fee-d.ship);sales+=i.price;profit+=o.profit||0;
       net+=i.price-o.fee-d.ship; if(back===null&&net>=cost-1e-9)back=n;}
     return o;
   });
-  return {cost,rows,sales:r2(sales),profit:r2(profit),back,n,open:r2(cost-(all?before:0)),missing:d.items.filter(i=>i.used&&!(i.price>0)).length};
+  return {cost,rows,sales:r2(sales),profit:r2(profit),back,n,open:r2(cost-(all?before:0)),missing};
 }
 if(typeof module==='object'){module.exports={num,solve};return}
 
@@ -192,9 +196,9 @@ function draw(){
     [o&&o.share,o&&o.fee,o&&o.profit,o&&o.even,o&&o.want].forEach((v,i)=>{c[i].textContent=v==null||v===false?'':money(v);c[i].classList.toggle('neg',i===2&&v<0)});});
   $('oCost').textContent=bad?'':money(r.cost);$('oSales').textContent=bad?'':money(r.sales);
   $('oProfit').textContent=bad||r.missing?'':money(r.profit);$('oProfit').classList.toggle('neg',r.profit<0);
-  $('oBack').textContent=bad||!r.cost||!r.sales?'':r.back===null?'Not reached':r.back+' of '+r.n;
+  $('oBack').textContent=bad||r.missing||!r.cost||!r.sales?'':r.back===null?'Not reached':r.back+' of '+r.n;
   $('add').disabled=trs.length>=MAX;$('copy').disabled=$('csv').disabled=!last||!r.n;$('out').style.display='none';
-  say(bad?'Check the red box. Use a number like 12.50.':r.n&&r.missing&&d.mode==='price'?'Add an expected price to every item, or choose Equal. Items without a price get no share of the cost.':
+  say(bad?'Check the red box. Use a number like 12.50.':r.n&&r.missing&&d.mode==='price'?'Add an expected price to every item to split the cost, or choose Equal.':
     r.n&&r.missing?'Add expected prices to see profit.':trs.length>=MAX?'This free calculator holds '+MAX+' items per lot.':'');
   try{localStorage.setItem(KEY,JSON.stringify(state()))}catch(e){}
 }
